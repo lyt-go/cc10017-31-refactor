@@ -5,7 +5,8 @@ export type EntryRow = {
   status: string
   pending: boolean
   abnormal: boolean
-  [field: string]: string | number | boolean
+  final_receipt?: HandoverReceipt | null
+  [field: string]: unknown
 }
 
 export type ModuleMeta = {
@@ -30,6 +31,35 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
+  receipt?: HandoverReceipt | null
+  handover?: HandoverRecord | null
+  completed?: boolean | null
+  idempotent?: boolean
+}
+
+export type HandoverReceipt = {
+  回执编号: string
+  类型: string
+  钻孔编号: string
+  最后回次?: string
+  回次?: string
+  班报id: number
+  交接编号: string
+  交接状态: string
+  交接完成: boolean
+  审阅回执编号?: string | null
+}
+
+export type HandoverRecord = {
+  交接编号: string
+  钻孔编号: string
+  最后回次: string
+  班报id: number
+  交接状态: string
+  完成: boolean
+  终孔回执: HandoverReceipt | null
+  审阅回执: HandoverReceipt | null
 }
 
 export type OverviewResult = {

@@ -1,9 +1,23 @@
 """模块服务基类：共享查询、登记、动作和统计骨架，业务差异留在各模块文件。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from app.store import store
+
+
+@dataclass
+class ActionOutcome:
+    """一次动作执行的结果；entry/message 保持原有动作接口的输出契约。"""
+
+    entry: dict[str, Any] | None
+    message: str
+    ok: bool = True
+    receipt: dict[str, Any] | None = None
+    handover: dict[str, Any] | None = None
+    completed: bool | None = None
+    idempotent: bool = False
 
 
 class BaseModuleService:
@@ -59,17 +73,34 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def apply_action(
+        self,
+        entry_id: int,
+        action: str,
+        payload: dict[str, Any] | None = None,
+        request_key: str | None = None,
+    ) -> ActionOutcome:
+        """执行动作并返回完整结果；需要回执的模块覆盖此方法。"""
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
-            return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            return ActionOutcome(
+                None, f"{self.ENTITY} {entry_id} 不存在或已归档", ok=False)
         target = self.ACTION_RULES.get(action)
         if target is None:
-            return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+            return ActionOutcome(
+                None,
+                f"动作「{action}」不属于{self.MODULE}可执行范围",
+                ok=False,
+            )
         entry["status"] = target
         entry["pending"] = target != self.STATUS_ORDER[-1]
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
-        return entry, f"{self.ENTITY}已{action}"
+        return ActionOutcome(entry, f"{self.ENTITY}已{action}")
+
+    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+        """保持原有二元返回契约，供已有调用方继续使用。"""
+        outcome = self.apply_action(entry_id, action)
+        return outcome.entry, outcome.message
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

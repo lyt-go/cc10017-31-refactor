@@ -1,6 +1,12 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  EntryRow,
+  HandoverRecord,
+  OverviewResult,
+  PageResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -29,11 +35,34 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  extra: Record<string, unknown> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...extra }),
   })
+  return await response.json()
+}
+
+export async function listHandovers(
+  filters: { borehole?: string } = {},
+): Promise<HandoverRecord[]> {
+  const query = new URLSearchParams(
+    Object.entries(filters).filter(([, value]) => value) as [string, string][],
+  ).toString()
+  const response = await request(`/api/handover?${query}`)
+  if (!response.ok) throw new Error('交接记录读取失败')
+  const payload: { items: HandoverRecord[] } = await response.json()
+  return payload.items
+}
+
+export async function getEntryHandover(
+  key: string,
+  id: number,
+): Promise<HandoverRecord | null> {
+  const response = await request(`/api/${key}/${id}/handover`)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error('交接记录读取失败')
   return await response.json()
 }
 

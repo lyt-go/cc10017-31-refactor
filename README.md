@@ -69,8 +69,42 @@ npm run dev
 | 仪器标定 | `equipment_calib` | 标定记录 | 仪器名称、仪器编号、标定日期 |
 | 数据归档 | `data_archive` | 归档档案 | 归档对象、归档类型、数据量 |
 
+## 钻孔终孔与末轮日志审阅的交接
+
+一次交接只绑定一个钻孔的**最后一个钻进回次**，钻探日志的末轮审阅与钻孔终孔
+共用同一张交接回执：
+
+- `确认终孔` 按本孔（不是本项目）的末轮班报签发「终孔完成回执」，回执里带
+  钻孔编号、最后回次、班报 id 和交接编号；不会签同项目其他钻孔的班报。
+- 末轮班报 `审阅通过` 时签发「审阅回执」，与终孔回执引用同一班报。值班员从
+  `审阅通过` 入口继续交接时，可以带回终孔回执（`receipt` / `receipt_id` /
+  `handover_id`），服务端据此确认是同一回次。
+- 重复请求（断线重试、并发重试）是幂等的：回执编号与结果确定，不会多记一轮
+  已审阅班报。可带 `request_id` 或 `Idempotency-Key` 头做重试去重。
+- 已封孔钻孔、早于本轮的已审阅班报保持原状态，不参与本轮交接。
+- 普通终孔/审阅（不带回执）的输入输出与原来一致，原有动作入口继续可用。
+
+### 交接接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/borehole_record/{id}/actions` | `{"action": "确认终孔"}`，响应多出 `receipt`/`handover`/`completed` |
+| POST | `/api/borehole_record/{id}/finalize` | 确认终孔的显式入口，载荷同上 |
+| POST | `/api/drilling_log/{id}/actions` | `{"action": "审阅通过"}`，可附 `receipt`/`receipt_id`/`handover_id` |
+| POST | `/api/drilling_log/{id}/review` | 审阅通过的显式入口 |
+| GET | `/api/handover?borehole=ZK-A1` | 交接清单，可按钻孔/项目/状态过滤 |
+| GET | `/api/handover/{交接编号或回执编号}` | 回查这次交接是否完成 |
+| GET | `/api/borehole_record/{id}/handover` | 从钻孔档案回查交接 |
+| GET | `/api/drilling_log/{id}/handover` | 从班报回查交接 |
+
+回执编号是确定的：终孔回执 `ZKH-<钻孔id>-<班报id>`，审阅回执
+`SYH-<班报id>`，交接编号 `HJ-<钻孔id>-<班报id>`。交接记录以
+`交接`、`终孔回执`/`审阅回执`、`交接编号` 的形式挂在钻孔档案和钻探记录上，
+直接查询这两类记录也能看到。
+
 ## 约定
 
 - 全部模块共享前端工作台和一套资源路由。各模块的业务规则位于 `backend/app/services/`。
-- 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
+- 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`；
+  动作结果按需附带 `receipt`/`handover`/`completed`/`idempotent`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。

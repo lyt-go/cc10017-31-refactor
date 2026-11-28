@@ -86,6 +86,15 @@
       </form>
     </div>
 
+    <section v-if="handoverNotice" class="handover-panel" data-testid="handover-panel">
+      <h3>交接回执</h3>
+      <p>{{ handoverNotice }}</p>
+      <p v-if="handoverDetail" class="handover-detail">
+        交接编号：{{ handoverDetail.交接编号 }}｜钻孔：{{ handoverDetail.钻孔编号 }}｜
+        最后回次：{{ handoverDetail.最后回次 }}｜状态：{{ handoverDetail.交接状态 }}
+      </p>
+    </section>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -99,11 +108,12 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  getEntryHandover,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { EntryRow, HandoverRecord } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -115,6 +125,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const handoverNotice = ref('')
+const handoverDetail = ref<HandoverRecord | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -165,10 +177,49 @@ async function submitCreate() {
   }
 }
 
+async function finalReceiptFor(row: EntryRow) {
+  // 值班员从钻探日志的「审阅通过」入口继续交接时，先取本孔已签发的终孔回执，
+  // 让同一回次的交接落在同一张回执上；取不到就按普通审阅处理。
+  try {
+    const boreholes = await listEntries('borehole_record', {
+      钻孔编号: String(row['钻孔编号'] ?? ''),
+    })
+    const matched = boreholes.items.find(
+      (item) => String(item['钻孔编号']) === String(row['钻孔编号']),
+    )
+    const handover = matched ? await getEntryHandover('borehole_record', Number(matched.id)) : null
+    const receipt = handover?.终孔回执 ?? matched?.final_receipt ?? null
+    // 只把回执带到它绑定的最后回次上，早于末轮的班报仍走普通审阅。
+    if (!receipt || Number(receipt.班报id) !== Number(row.id)) return null
+    return receipt
+  } catch {
+    return null
+  }
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  handoverNotice.value = ''
+  handoverDetail.value = null
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const extra: Record<string, unknown> = {}
+    if (meta.key === 'drilling_log' && action === '审阅通过') {
+      const receipt = await finalReceiptFor(row)
+      if (receipt) {
+        extra.receipt = receipt
+        extra.request_id = `${receipt.交接编号}:${String(row['钻进回次'] ?? row.id)}`
+      }
+    }
+    if (meta.key === 'borehole_record' && action === '确认终孔') {
+      extra.request_id = `finalize:${row.id}`
+    }
+    const result = await applyAction(meta.key, Number(row.id), action, extra)
+    if (result.handover) {
+      handoverDetail.value = result.handover
+      handoverNotice.value = result.receipt
+        ? `${result.receipt.类型} ${result.receipt.回执编号}（${result.receipt.交接状态}）`
+        : result.handover.交接状态
+    }
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
